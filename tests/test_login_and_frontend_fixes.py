@@ -1,25 +1,14 @@
-"""Regressions for signed-in login loops, stale server reuse and browser assets.
-
-The auth probe is now driven by (a) whether the creator root redirects to
-/login and (b) whether the shared browser context actually holds a real
-session cookie (web_session / a1). It no longer relies on the signed
-statistics endpoint, which bare fetch() calls from page.evaluate() cannot
-authenticate and was being misread as "not logged in" right after the user
-scanned the QR.
-"""
 from __future__ import annotations
 import unittest
 from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
-from src import server
-from src.platforms import xiaohongshu as xhs
-
+from app import server
+from app.platforms import xiaohongshu as xhs
 
 def _fake_context(cookies: list[dict]):
     ctx = Mock()
     ctx.cookies.return_value = cookies
     return ctx
-
 
 class ProbeTests(unittest.TestCase):
     def _run_probe(self, final_url: str, cookies: list[dict]) -> dict:
@@ -46,8 +35,6 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(state['state'], 'unauthenticated')
 
     def test_neither_login_url_nor_cookie_is_unknown(self):
-        # A pre-login SPA shell that has not bounced to /login yet must not be
-        # read as "logged in" and must not be read as "logged out" either.
         state = self._run_probe(
             'https://creator.xiaohongshu.com/',
             [{'name': 'webId', 'value': 'visitor-only'}],
@@ -59,11 +46,8 @@ class ProbeTests(unittest.TestCase):
         page.url = 'https://creator.xiaohongshu.com/new/note-manager'
         page.context = _fake_context([{'name': 'web_session', 'value': 'x'}])
         xhs._probe_creator_page(page)
-        # Must navigate the root, not /statistics/data-analysis, which does not
-        # reliably 302 to /login when unauthenticated.
         navigated_to = page.goto.call_args.args[0]
         self.assertEqual(navigated_to, xhs.CREATOR)
-
 
 class LoginEndpointTests(unittest.TestCase):
     def test_existing_login_never_opens_login_page(self):
@@ -78,13 +62,9 @@ class LoginEndpointTests(unittest.TestCase):
         open_browser.assert_not_called()
         confirm_login.assert_called_once_with(job)
         self.assertIn('当前账号已经登录', report)
-        # An already-signed-in click still pulls profile + works.
         sync.assert_called_once_with(job)
 
     def test_unknown_still_attempts_to_launch_browser(self):
-        # Previously an "unknown" probe (e.g. "浏览器尚未启动" on first click)
-        # bailed out before ensure_browser ran, so the user saw a failure and
-        # no Chrome window. Now unknown must still trigger browser launch.
         job = type('Job', (), {'report': lambda self, m: None})()
         with patch.object(server, '_job', side_effect=lambda name, fn: fn(job)), \
              patch.object(xhs, 'probe_login', return_value={'state': 'unknown', 'reason': '小红书专用浏览器尚未启动'}), \
@@ -95,12 +75,10 @@ class LoginEndpointTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.login()
         open_browser.assert_called_once_with(open_login=True)
-        # No successful login => no login timestamp / profile write.
         set_meta.assert_not_called()
         sync.assert_not_called()
 
     def test_repeated_login_click_attaches_to_the_running_job(self):
-        # A second click must join the task in flight, never launch again.
         with patch.object(server.service.jobs, 'find_running',
                           return_value=type('Job', (), {'id': 'abc123'})()) as finder, \
              patch.object(server, '_job') as submit:
@@ -120,16 +98,11 @@ class LoginEndpointTests(unittest.TestCase):
                 server.login()
 
     def test_login_poll_detects_success_without_a_verification_tab(self):
-        # The poll loop must call probe_login() with no page argument (i.e. it
-        # reads the shared CDP context directly), and authentication must be
-        # detected from that result alone — no throwaway verification tab
-        # during polling.
         job = type('Job', (), {'report': lambda self, m: None})()
         calls = []
 
         def fake_probe(*args, **kwargs):
             calls.append((args, kwargs))
-            # First poll: still on QR page. Second poll: cookie landed.
             if len(calls) == 1:
                 return {'state': 'unauthenticated', 'reason': 'still on login'}
             return {'state': 'authenticated', 'reason': 'cookie present'}
@@ -144,15 +117,11 @@ class LoginEndpointTests(unittest.TestCase):
             server.login()
         open_browser.assert_called_once_with(open_login=True)
         confirm_login.assert_called_once_with(job)
-        # Every poll reads the shared context: never called with a page arg.
         self.assertTrue(calls)
         self.assertTrue(all(not args for args, _ in calls))
-        # Login success triggers the data pull in the same task.
         sync.assert_called_once_with(job)
 
     def test_check_reports_unknown_without_demanding_a_rescan(self):
-        # 'unknown' is not a logout. Telling the user to scan again on a busy
-        # browser is exactly what produced the endless re-login loop.
         report = []
         job = type('Job', (), {'report': lambda self, m: report.append(m)})()
         with patch.object(server, '_job', side_effect=lambda name, fn: fn(job)), \
@@ -173,7 +142,6 @@ class LoginEndpointTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '未登录'):
                 server.check()
 
-
 class FrontendRegressionTests(unittest.TestCase):
     def test_actual_http_html_has_refresh_and_cache_busting(self):
         client = TestClient(server.app, base_url='http://127.0.0.1:8767')
@@ -193,11 +161,10 @@ class FrontendRegressionTests(unittest.TestCase):
                          server.hashlib.sha256(server.BOOT_FINGERPRINT.encode()).hexdigest()[:12])
 
     def test_launcher_rejects_older_server_instead_of_opening_it(self):
-        ps = (server.ROOT / 'src' / 'launch.ps1').read_text(encoding='utf-8')
+        ps = (server.ROOT / 'app' / 'serve.ps1').read_text(encoding='utf-8')
         for marker in ('Stop-OwnListener', '$Health.service -ne $ServiceName',
                        'occupied by another service'):
             self.assertIn(marker, ps)
-
 
 if __name__ == '__main__':
     unittest.main()

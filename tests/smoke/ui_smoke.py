@@ -1,14 +1,9 @@
-"""Optional isolated browser UI smoke, with mocked HTTP: no platform or local API calls.
-
-Requires an installed Chromium executable; override with CHROMIUM_PATH. Saves
-screenshot under runtime/ui-smoke.png, with strictly fictional mock note data.
-"""
 from __future__ import annotations
 import os,shutil
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[2]
-WEB=ROOT/'src'/'web'
+WEB=ROOT/'app'/'web'
 MOCK_JS=r'''window.__refreshCalls = 0;
 window.fetch = async (path, options) => {
   if (path === "/api/refresh") window.__refreshCalls++;

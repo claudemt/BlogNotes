@@ -1,4 +1,3 @@
-"""Both platforms must expose one consistent HTTP note contract after refactors."""
 from __future__ import annotations
 import tempfile
 import unittest
@@ -6,11 +5,10 @@ from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from PIL import Image
-from src import service, zhihu_service, workspace, editor
-from src.storage import Store
-from src.zhihu_store import ZhihuStore
-from src.server import app
-
+from app import service, zhihu_service, workspace, editor
+from app.storage import Store
+from app.zhihu_store import ZhihuStore
+from app.server import app
 
 class UnifiedInterfaceTests(unittest.TestCase):
     def setUp(self):
@@ -19,10 +17,10 @@ class UnifiedInterfaceTests(unittest.TestCase):
         root = Path(tmp.name)
         xhs, zh = root/'xhs', root/'zhihu'
         for p in (xhs, zh):p.mkdir()
-        one = xhs/'旅途';one.mkdir()
+        one = xhs/'20261016120000';one.mkdir()
         (one/'文案.txt').write_text('山路的风景。\n\n#旅行', encoding='utf-8')
         Image.new('RGB', (10, 12)).save(one/'01.png')
-        two = zh/'旅途';two.mkdir()
+        two = zh/'20261016130000';two.mkdir()
         (two/'文案.md').write_text('# 随笔\n\n一篇简单的旅行记录。\n\n![图](01.png)', encoding='utf-8')
         Image.new('RGB', (10, 12)).save(two/'01.png')
         state = Store(root/'state.sqlite')
@@ -39,7 +37,8 @@ class UnifiedInterfaceTests(unittest.TestCase):
         a=self.client.get('/api/notes?platform=xhs').json()['notes'][0]
         b=self.client.get('/api/notes?platform=zhihu').json()['notes'][0]
         self.assertEqual(set(a),set(b))
-        self.assertEqual(a['title'],'旅途')
+        self.assertEqual(a['title'],'山路的风景。')
+        self.assertEqual(a['folder'],'20261016120000')
         self.assertEqual(b['title'],'随笔')
         self.assertEqual(workspace.resolve(a['uid']).key,'xhs')
         self.assertEqual(workspace.resolve(b['uid']).key,'zhihu')

@@ -1,20 +1,21 @@
-"""Read-only account, remote index and safe archival: no live credentials needed."""
 from __future__ import annotations
 import tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch,MagicMock
 from PIL import Image
 from fastapi.testclient import TestClient
-from src.storage import Store
-from src import service,remote,workspace,archive,zhihu_service
-from src.platforms import xiaohongshu as xhs
-from src.server import app
+from app.storage import Store
+from app import service,remote,workspace,archive,zhihu_service
+from app.platforms import xiaohongshu as xhs
+from app.server import app
 
 class RemoteTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)
+        self.content=self.root/'content';self.content.mkdir()
         p=patch.object(service,'store',Store(self.root/'state.sqlite'));p.start();self.addCleanup(p.stop)
+        p=patch.object(service,'CONTENT',self.content);p.start();self.addCleanup(p.stop)
         self.client=TestClient(app,base_url='http://127.0.0.1')
 
     def test_remote_catalog_and_trend(self):
@@ -28,7 +29,6 @@ class RemoteTests(unittest.TestCase):
 
     def test_remote_not_duplicated_when_local_linked(self):
         remote.update('xhs',[{'xhs_id':'0123456789abcdef01234567','title':'remote','likes':1}])
-        # All locally linked IDs supersede the remote index row.
         with patch.object(service,'catalog',return_value=[{'platform_id':'0123456789abcdef01234567','title':'local','uid':'local-id','status':'published'}]):
             rows=workspace.backend('xhs').catalog()
             self.assertEqual(len([x for x in rows if x.get('remote_only')]),0)
@@ -67,6 +67,7 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(imgs,['https://pic3.zhimg.com/aa.png'])
 
     def test_successful_xhs_import_links_old_id_and_reuses_local_folder(self):
+        import re
         from io import BytesIO
         remote_id='0123456789abcdef01234567'
         remote.update('xhs',[{'xhs_id':remote_id,'title':'远端风景','published_at':'2026-10-11T00:00:00Z','likes':4}])
@@ -79,9 +80,13 @@ class RemoteTests(unittest.TestCase):
              patch.object(archive,'_download_image',return_value=image.getvalue()):
             result=archive.export_one('xhs',remote_id)
         self.assertEqual(result['images'],1)
-        self.assertTrue((root/'远端风景'/'01.png').is_file())
-        self.assertEqual((root/'远端风景'/'文案.txt').read_text(), '秋天在山里的风景。')
-        self.assertEqual(service.store.note_folder('远端风景')['xhs_id'],remote_id)
+        folders=[p for p in root.iterdir() if p.is_dir()]
+        self.assertEqual(len(folders),1)
+        dest=folders[0]
+        self.assertIsNotNone(re.fullmatch(r'\d{14}',dest.name))
+        self.assertTrue((dest/'01.png').is_file())
+        self.assertEqual((dest/'文案.txt').read_text(), '远端风景\n\n秋天在山里的风景。')
+        self.assertEqual(service.store.note_folder(dest.name)['xhs_id'],remote_id)
         with patch.object(archive,'CONTENT',root), patch.object(service,'CONTENT',root):
             with self.assertRaisesRegex(archive.ImportError_,'不覆盖'):
                 archive.export_one('xhs',remote_id)
@@ -99,7 +104,6 @@ class RemoteTests(unittest.TestCase):
             with self.assertRaisesRegex(archive.ImportError_,'索引创建失败'):
                 archive.export_one('xhs','0123456789abcdef01234567')
             self.assertFalse(list(runtime.glob('import-staging/*')))
-        # Existing authored folders never get replaced.
         (dest/'远端旅行').mkdir(exist_ok=True)
         self.assertTrue((dest/'远端旅行').exists())
 

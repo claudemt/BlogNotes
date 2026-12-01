@@ -1,14 +1,3 @@
-"""Regressions for the Xiaohongshu session layer.
-
-These cover the four field problems this change fixes:
-  * a still-booting page must not be read as "logged out" (tri-state probe),
-  * a verified login must survive a busy/absent browser (positive-only cache),
-  * a second click must not launch a second Chrome or a second login tab,
-  * a degraded work list must not be reported as complete, and must not wipe
-    real interaction numbers.
-
-Everything here is offline and mock-based; no test opens a browser.
-"""
 from __future__ import annotations
 import json
 import tempfile
@@ -19,9 +8,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 from fastapi.testclient import TestClient
 
-from src import server, service
-from src.platforms import xiaohongshu as xhs
-
+from app import server, service
+from app.platforms import xiaohongshu as xhs
 
 class WwwLoginStateTests(unittest.TestCase):
     def _state(self, signals: dict) -> dict:
@@ -43,8 +31,6 @@ class WwwLoginStateTests(unittest.TestCase):
                          'unauthenticated')
 
     def test_booting_page_is_unknown_not_logged_out(self):
-        # The regression: a half-loaded SPA used to report "logged out" and
-        # made the UI demand a fresh QR scan right after a successful one.
         self.assertEqual(self._state({'state_defined': False})['state'], 'unknown')
 
     def test_evaluate_failure_is_unknown(self):
@@ -52,9 +38,7 @@ class WwwLoginStateTests(unittest.TestCase):
         page.evaluate.side_effect = RuntimeError('detached')
         self.assertEqual(xhs._www_login_state(page)['state'], 'unknown')
 
-
 class PortOwnershipTests(unittest.TestCase):
-    """Sharing a debug port with an unrelated Chrome must not mean driving it."""
 
     def setUp(self):
         xhs._OWNER_CACHE.update(port=None, verdict='unknown', checked_at=0.0)
@@ -78,7 +62,6 @@ class PortOwnershipTests(unittest.TestCase):
             'foreign')
 
     def test_unreadable_command_line_is_unknown_not_foreign(self):
-        # No PowerShell, no /proc: we must not block the user on a guess.
         self.assertEqual(self._verdict(''), 'unknown')
 
     def test_unknown_pid_is_unknown(self):
@@ -111,7 +94,6 @@ class PortOwnershipTests(unittest.TestCase):
             result = xhs.probe_login()
         self.assertEqual(result['state'], 'unknown')
         self.assertIn('占用', result['reason'])
-
 
 class LoginCacheTests(unittest.TestCase):
     def setUp(self):
@@ -148,7 +130,6 @@ class LoginCacheTests(unittest.TestCase):
         self.cache.write_text('{not json', encoding='utf-8')
         self.assertIsNone(xhs._cached_login('www'))
 
-
 class ProbeLoginTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -178,7 +159,6 @@ class ProbeLoginTests(unittest.TestCase):
         self.assertEqual(result['state'], 'unknown')
 
     def test_check_login_bypasses_the_cache(self):
-        # A read-only CLI check must report the live browser, not a stored guess.
         xhs._set_login_cache('www', True)
         with patch.object(xhs, 'is_browser_open', return_value=False):
             self.assertFalse(xhs.check_login())
@@ -201,8 +181,6 @@ class ProbeLoginTests(unittest.TestCase):
             return xhs.probe_login(**kwargs)
 
     def test_unknown_probe_never_downgrades_a_verified_session(self):
-        # A still-booting page must not flip a verified login to logged-out and
-        # send the user back to the QR code.
         xhs._set_login_cache('www', True)
         result = self._probe_with_booting_page()
         self.assertNotEqual(result['state'], 'unauthenticated')
@@ -212,7 +190,6 @@ class ProbeLoginTests(unittest.TestCase):
         result = self._probe_with_booting_page(use_cache=False)
         self.assertEqual(result['state'], 'unknown')
         self.assertFalse(self.cache.exists())
-
 
 class LoginSessionSingletonTests(unittest.TestCase):
     def test_a_new_session_cancels_the_previous_one(self):
@@ -228,7 +205,6 @@ class LoginSessionSingletonTests(unittest.TestCase):
         xhs.begin_login_session()
         xhs.end_login_session(seq1)
         self.assertTrue(xhs.login_pending())
-
 
 class BrowserSingletonTests(unittest.TestCase):
     def test_open_port_is_reused(self):
@@ -272,7 +248,6 @@ class BrowserSingletonTests(unittest.TestCase):
                 t.join()
         self.assertEqual(sp.Popen.call_count, 1)
 
-
 class LoginTabDedupeTests(unittest.TestCase):
     def setUp(self):
         xhs._LAST_TAB_OPEN['at'] = 0.0
@@ -304,7 +279,6 @@ class LoginTabDedupeTests(unittest.TestCase):
         context = self._run([blank])
         context.new_page.assert_not_called()
         blank.goto.assert_called_once()
-
 
 class SynchronizeMergeTests(unittest.TestCase):
     def _run(self, stats, posted, status):
@@ -340,19 +314,15 @@ class SynchronizeMergeTests(unittest.TestCase):
         self.assertEqual(note['xsec_token'], 'tok')
         self.assertEqual(note['title'], '标题')
 
-
 class EmptyAccountTests(unittest.TestCase):
-    """A brand-new account answers "0 works" — that is not a failed scrape."""
 
     def tearDown(self):
         xhs._reset_inventory_status()
 
     def test_zero_works_is_not_reported_as_partial(self):
         xhs._reset_inventory_status()
-        # The statistics endpoint refused (the usual 406) ...
         xhs._note_inventory(source='creator/statistics',
                             reason='创作者中心统计接口未返回数据（可能被风控拒绝，非登录问题）')
-        # ... but the creator list answered, and the answer was "no works".
         xhs._note_inventory(source='creator/note-manager', works_ok=True, empty=True,
                             reason='该账号暂无已发布作品')
         status = xhs.inventory_status()
@@ -406,9 +376,7 @@ class EmptyAccountTests(unittest.TestCase):
         self.assertTrue(status['empty'])
         self.assertFalse(status['partial'])
 
-
 class MetricCoverageTests(unittest.TestCase):
-    """The creator API returns more than we used to keep; keep all of it."""
 
     def test_parse_note_reads_the_full_metric_set(self):
         note = xhs._parse_note({
@@ -430,11 +398,10 @@ class MetricCoverageTests(unittest.TestCase):
         self.assertEqual(note['danmaku'], 3)
 
     def test_new_metrics_survive_storage_and_presentation_layers(self):
-        from src import presentation, remote
+        from app import presentation, remote
         for key in ('click_rate', 'view_time_avg', 'danmaku'):
             self.assertIn(key, remote.METRICS)
             self.assertIn(key, presentation.STATS)
-
 
 class ProfileIdentityTests(unittest.TestCase):
     def test_user_id_comes_from_the_creator_cookie(self):
@@ -457,26 +424,22 @@ class ProfileIdentityTests(unittest.TestCase):
             {'name': 'x-user-id-creator.xiaohongshu.com', 'value': 'not-an-id'}]
         self.assertEqual(xhs._creator_user_id(context), '')
 
-
 class FrontendTests(unittest.TestCase):
     def test_partial_banner_and_click_guard_are_wired(self):
         client = TestClient(server.app, base_url='http://127.0.0.1:8767')
         self.assertIn('id="xhs-partial"', client.get('/').text)
-        app = (Path(server.ROOT) / 'src' / 'web' / 'app.js').read_text(encoding='utf-8')
+        app = (Path(server.ROOT) / 'app' / 'web' / 'app.js').read_text(encoding='utf-8')
         self.assertIn("dataset.busy", app)
         self.assertIn("guard($('xhs-login')", app)
         self.assertIn("guard($('refresh-btn')", app)
 
     def test_empty_and_partial_banners_say_different_things(self):
-        # An account with no works must not be told its metrics failed to load.
-        app = (Path(server.ROOT) / 'src' / 'web' / 'app.js').read_text(encoding='utf-8')
+        app = (Path(server.ROOT) / 'app' / 'web' / 'app.js').read_text(encoding='utf-8')
         self.assertIn('暂无已发布作品', app)
         self.assertIn('部分数据：作品取自个人主页，无互动指标', app)
         self.assertIn('inv?.empty', app)
 
-
 class PublishTopicsTests(unittest.TestCase):
-    """Topics must become real chips without ever costing us the publish."""
 
     def test_trailing_tag_line_is_removed_from_the_body(self):
         body = '原始正文\n\n#旅行 #风景'
@@ -493,7 +456,6 @@ class PublishTopicsTests(unittest.TestCase):
         self.assertEqual(xhs._strip_trailing_topics('正文\n\n\n#旅行\n\n'), '正文')
 
     def _page(self, options: list):
-        """A page whose locator() yields one suggestion per call, then none."""
         page = Mock()
         page.keyboard = Mock()
         remaining = list(options)
@@ -520,9 +482,6 @@ class PublishTopicsTests(unittest.TestCase):
         self.assertEqual(result['literal'], [])
 
     def test_a_topic_without_a_suggestion_stays_as_text_instead_of_vanishing(self):
-        # No suggestion at all: the "#tag" already typed must be left in place,
-        # not retyped (that would duplicate it) and not dropped. The wait is
-        # stubbed out so the test does not sit through the real suggestion poll.
         page = self._page([])
         editor = Mock()
         seen = []
@@ -535,8 +494,6 @@ class PublishTopicsTests(unittest.TestCase):
         self.assertTrue(any('按文字保留' in m for m in seen))
 
     def test_topic_failure_never_reaches_the_publish_button(self):
-        # A broken editor must not turn into a failed publish: the tag is
-        # reported as unattached and the caller keeps going.
         page = Mock()
         page.keyboard = Mock()
         editor = Mock()
@@ -544,8 +501,6 @@ class PublishTopicsTests(unittest.TestCase):
         seen = []
         result = xhs._apply_topics(page, editor, ['旅行'], report=seen.append)
         self.assertEqual(result['attached'], [])
-        # The tag is accounted for rather than quietly disappearing, and the
-        # report says so.
         self.assertEqual(set(result['literal']) | set(result['untouched']), {'旅行'})
         self.assertTrue(any('未能写入' in m for m in seen), seen)
 
@@ -569,7 +524,6 @@ class PublishTopicsTests(unittest.TestCase):
             xhs.publish('标题', '正文\n\n#旅行', [Path('a.png')],
                         report=lambda m: None, before_submit=lambda: None,
                         topics=['旅行'])
-        # The tag line is removed from the filled text so it is not duplicated.
         self.assertEqual(filled, ['正文'])
         self.assertEqual(apply_topics.call_args.args[2], ['旅行'])
 
@@ -621,16 +575,7 @@ class PublishTopicsTests(unittest.TestCase):
                 service.publish_one('u')
         self.assertEqual(publish.call_args.kwargs['topics'], ['旅行'])
 
-
 class CommentFetchTests(unittest.TestCase):
-    """Reading comments must be honest about what it actually got.
-
-    The page script maps the site's own field names (`likeCount`,
-    `subComments`, epoch `createTime`) into the flat shape used here, so these
-    fixtures supply that post-script shape — the mapping itself is only
-    exercised by a real page. What is checked here is everything downstream:
-    normalisation, truncation honesty and the DOM-fallback downgrade.
-    """
 
     NOTE = 'a' * 24
 
@@ -676,8 +621,6 @@ class CommentFetchTests(unittest.TestCase):
         self.assertTrue(result['has_more'])
 
     def test_dom_fallback_is_reported_as_partial(self):
-        # No state tree at all: the scrape carries no ids or timestamps, so the
-        # caller must be told these are not the real records.
         page = Mock()
         page.wait_for_timeout = Mock()
         page.goto = Mock()
@@ -714,7 +657,6 @@ class CommentFetchTests(unittest.TestCase):
         result, _ = self._fetch(state, replies=2)
         self.assertEqual(len(result['comments'][0]['replies']), 2)
 
-
 class CommentEndpointTests(unittest.TestCase):
     def test_non_xhs_note_is_refused(self):
         client = TestClient(server.app, base_url='http://127.0.0.1:8767')
@@ -745,13 +687,11 @@ class CommentEndpointTests(unittest.TestCase):
         self.assertEqual(fetch.call_args.args[1], 'TOKEN')
 
     def test_frontend_renders_comments_as_text_not_html(self):
-        app = (Path(server.ROOT) / 'src' / 'web' / 'app.js').read_text(encoding='utf-8')
+        app = (Path(server.ROOT) / 'app' / 'web' / 'app.js').read_text(encoding='utf-8')
         self.assertIn('/comments', app)
-        # Comment bodies are other people's input: they must go in as text.
         self.assertIn('body.textContent = c.content', app)
-        index = (Path(server.ROOT) / 'src' / 'web' / 'index.html').read_text(encoding='utf-8')
+        index = (Path(server.ROOT) / 'app' / 'web' / 'index.html').read_text(encoding='utf-8')
         self.assertIn('id="comment-list"', index)
-
 
 if __name__ == '__main__':
     unittest.main()

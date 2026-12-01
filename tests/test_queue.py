@@ -1,4 +1,3 @@
-"""Offline queue and quota regression tests; never touches a real account."""
 import tempfile
 import unittest
 import threading
@@ -6,9 +5,9 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
-from src.publish_queue import PublishQueue, RateLimited, now, iso
-from src.server import app
-from src import service, batch_service
+from app.publish_queue import PublishQueue, RateLimited, now, iso
+from app.server import app
+from app import service, batch_service
 
 class QueueTests(unittest.TestCase):
     def make(self):
@@ -16,7 +15,7 @@ class QueueTests(unittest.TestCase):
         return PublishQueue(Path(temp.name)/'queue.sqlite')
     def test_quota_and_minimum_gap(self):
         q=self.make()
-        with patch('src.publish_queue.settings',return_value={'daily_publish_limit':30,'publish_min_interval_minutes':48}):
+        with patch('app.publish_queue.settings',return_value={'daily_publish_limit':30,'publish_min_interval_minutes':48}):
             q.reserve('xhs','note-1')
             with self.assertRaises(RateLimited):q.reserve('xhs','note-2')
             next_time,used,limit,gap=q.next_allowed('xhs')
@@ -27,7 +26,7 @@ class QueueTests(unittest.TestCase):
             q.reserve('xhs','note-2')
     def test_day_quota_clamped_to_30_and_platform_isolated(self):
         q=self.make()
-        with patch('src.publish_queue.settings',return_value={'daily_publish_limit':90,'publish_min_interval_minutes':10}):
+        with patch('app.publish_queue.settings',return_value={'daily_publish_limit':90,'publish_min_interval_minutes':10}):
             with q._db() as db:
                 db.executemany('INSERT INTO submissions(platform,note_uid,attempted_at,origin) VALUES(?,?,?,?)',
                                [('xhs',str(i),iso(now()-timedelta(hours=23,minutes=30-i)), 'manual') for i in range(30)])
@@ -54,7 +53,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(q.list('xhs')[0]['items'][0]['state'],'queued')
         self.assertEqual(q.claim(bid),'a')
         self.assertEqual(q.list('xhs')[0]['items'][0]['state'],'processing')
-        q2=PublishQueue(q.file)  # recovery of an in-flight upload
+        q2=PublishQueue(q.file)
         self.assertEqual(q2.list('xhs')[0]['status'],'paused')
         self.assertEqual(q2.list('xhs')[0]['items'][0]['state'],'attention')
         with self.assertRaisesRegex(ValueError,'核对'):q2.set_state(bid,'resume')

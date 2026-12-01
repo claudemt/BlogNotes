@@ -1,16 +1,15 @@
-"""Offline contract tests. Live Zhihu credentials and network are NOT required."""
 from __future__ import annotations
 import tempfile, unittest, hashlib, hmac,base64
 from pathlib import Path
 from unittest.mock import patch
 from PIL import Image
 from fastapi.testclient import TestClient
-from src.zhihu_content import load,render,formula
-from src.zhihu_store import ZhihuStore
-from src.storage import Store
-from src import zhihu_service,editor
-from src.platforms import zhihu
-from src.server import app
+from app.zhihu_content import load,render,formula
+from app.zhihu_store import ZhihuStore
+from app.storage import Store
+from app import zhihu_service,editor
+from app.platforms import zhihu
+from app.server import app
 
 class FakeResponse:
     def __init__(self,json_data,status_code=200):self.data=json_data;self.status_code=status_code
@@ -126,13 +125,11 @@ class ZhihuLocalTests(unittest.TestCase):
         self.assertIn('![图](01.png)',(self.artdir/'文案.md').read_text())
         self.assertTrue(list((self.base/'runtime'/'originals').rglob('*01.jpg')))
     def test_mocked_pub_pending_and_success(self):
-        # Preflight without auth must not mark any submission.
         with patch.object(zhihu,'credential_status',return_value={'publish_ready':False}):
             with self.assertRaises(ValueError):zhihu_service.publish_one(self.uid)
         self.assertEqual(self.zs.get(self.uid)['status'],'draft')
         with patch.object(zhihu,'credential_status',return_value={'publish_ready':True}),\
              patch.object(zhihu,'publish',return_value=('999','https://zhuanlan.zhihu.com/p/999')):
-            # Avoid importing optional media uploader during test by removing image file.
             (self.artdir/'01.jpg').unlink()
             out=zhihu_service.publish_one(self.uid)
         self.assertEqual(out['status'],'published')

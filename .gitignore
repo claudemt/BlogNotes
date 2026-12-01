@@ -1,10 +1,9 @@
+/runtime/
+/content/
+/config/config.json
 __pycache__/
 *.py[cod]
 .pytest_cache/
-runtime/
-xhs/
-zhihu/
-content/
-config/config.json
+node_modules/
 *.log
 .DS_Store

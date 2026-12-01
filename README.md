@@ -35,7 +35,7 @@
 ```bash
 git clone <你的仓库地址>
 cd BlogNotes
-run.bat          # 直接双击启动！
+start.bat          # 直接双击启动！
 ```
 
 首次启动自动创建 `runtime/.venv` 并安装依赖，随后自动打开网页 `http://127.0.0.1:8767/`；再次双击会先停掉旧服务再启动新代码。
@@ -45,10 +45,12 @@ run.bat          # 直接双击启动！
 
 内容规范：
 
-- `xhs/<笔记名>/文案.txt`：正文 + 末尾 hashtag 行（发布时自动拆成可点击话题标签）
-- `zhihu/<笔记名>/文案.md`：Markdown 正文 + 编号图片（`![说明](01.png)`）
+- 文件夹名**仅是时间戳**（如 `20261016152627`），不再承担标题
+- `content/xhs/<时间戳>/文案.txt`：**第一行为标题**，其后为正文 + 末尾 hashtag 行（发布时自动拆成可点击话题标签；标题不会重复进正文）
+- `content/zhihu/<时间戳>/文案.md`：**第一行为一级标题 `# 标题`**，其后 Markdown 正文 + 编号图片（`![说明](01.png)`）
+- 照片固定 `01.png`、`02.png`… 数字编号，自动识别；缺标题（文案首行为空）会在列表中标记「需检查」
 
-首次启动需要 **Python 3.10+**（推荐 3.11/3.12），知乎图片上传还需 **Git**。发布、同步、诊断等命令行统一在 `src/cli.py`，详见页面与源码。
+首次启动需要 **Python 3.10+**（推荐 3.11/3.12），知乎图片上传还需 **Git**。发布、同步、诊断等命令行统一在 `app/cli.py`，详见页面与源码。
 
 ---
 
@@ -59,7 +61,26 @@ run.bat          # 直接双击启动！
 - **数据只在本机**：SQLite 存发布状态与统计快照，`runtime/` 存登录 Profile、密钥与日志，全部已 gitignore
 - **前端**：原生 HTML/CSS/JS 单页，无外部 CDN
 
-技术栈明细、经验证的边界与隐私注意见 [技术说明文档](config/docs/TECHNICAL.md)。
+技术栈明细、经验证的边界与隐私注意见 [技术说明文档](docs/TECHNICAL.md)。
+
+### 测试
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE=1; python -m pytest tests -q -o cache_dir=runtime/.pytest_cache
+```
+
+该命令不写入字节码缓存，pytest 缓存与运行产物（日志、临时文件）统一落在 `runtime/`。
+
+更多文档（全部位于 `docs/`）：
+
+| 文档 | 内容 |
+|------|------|
+| [FIRST_LOGIN.md](docs/FIRST_LOGIN.md) | 首次登录与授权、故障对照表 |
+| [BATCH_PUBLISHING.md](docs/BATCH_PUBLISHING.md) | 批量发布、本地额度与各类「刷新」的区别 |
+| [REMOTE_IMPORT.md](docs/REMOTE_IMPORT.md) | 已发布作品同步与反向导入 |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层、模块职责与设计取舍 |
+| [VALIDATION.md](docs/VALIDATION.md) | 验证记录与目录约定 |
+| [UPDATING.md](docs/UPDATING.md) | 平台改版时的排查与更新指引 |
 
 ---
 
